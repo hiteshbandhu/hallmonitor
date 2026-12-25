@@ -51,6 +51,7 @@ type sessionFile struct {
 	Kind            string `json:"kind"`
 	Entrypoint      string `json:"entrypoint"`
 	Name            string `json:"name"`
+	NameSource      string `json:"nameSource"` // "derived": made up from the folder, e.g. "code-1a"
 	Status          string `json:"status"`
 	WaitingFor      string `json:"waitingFor"` // with status "waiting": "input needed", a permission prompt, …
 	UpdatedAt       int64  `json:"updatedAt"`
@@ -166,6 +167,9 @@ func applyFile(s *model.Session, f sessionFile) {
 	if f.Name != "" {
 		s.Title = f.Name
 	}
+	if f.NameSource != "" {
+		s.Extra["name_source"] = f.NameSource
+	}
 	if s.CWD == "" {
 		s.CWD = f.CWD
 	}
@@ -273,7 +277,7 @@ func enrich(home string, s *model.Session) {
 	c, ok := cache[p]
 	cacheMu.Unlock()
 	if !ok || c.size != st.Size() || !c.mod.Equal(st.ModTime()) {
-		a, err := readActivity(p)
+		a, err := readActivity(p, s.CWD)
 		if err != nil {
 			return
 		}
@@ -283,6 +287,12 @@ func enrich(home string, s *model.Session) {
 		cacheMu.Unlock()
 	}
 	s.Last, s.Prompt, s.Context = c.a.Last, c.a.Prompt, c.a.Context
+	// A name nobody chose only repeats the folder the session started in.
+	// Started above its project (~/code), the project says more. In ~ itself
+	// the folder below is rarely a project, so leave those alone.
+	if s.Extra["name_source"] == "derived" && c.a.Project != "" && filepath.Clean(s.CWD) != filepath.Clean(home) {
+		s.Title = c.a.Project
+	}
 	// While it waits on you, say what for: that's the useful line.
 	if w := s.Extra["waiting_for"]; w != "" && s.Status == model.StatusWaiting {
 		s.Last = "needs " + w

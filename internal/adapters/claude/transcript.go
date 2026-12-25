@@ -23,6 +23,7 @@ type activity struct {
 	Prompt   string
 	Model    string
 	Context  int
+	Project  string // folder below the start folder it last worked in, see projectBelow
 	Activity []int64
 }
 
@@ -47,6 +48,8 @@ type tLine struct {
 	Type      string `json:"type"`
 	Timestamp string `json:"timestamp"`
 	IsMeta    bool   `json:"isMeta"`
+	CWD       string `json:"cwd"`
+	GitBranch string `json:"gitBranch"` // of the start folder; "HEAD" when it's not in a repo
 	Message   struct {
 		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"`
@@ -65,7 +68,7 @@ type tBlock struct {
 	Input json.RawMessage `json:"input"`
 }
 
-func readActivity(path string) (activity, error) {
+func readActivity(path, start string) (activity, error) {
 	var a activity
 	f, err := os.Open(path)
 	if err != nil {
@@ -94,6 +97,12 @@ func readActivity(path string) (activity, error) {
 		var tl tLine
 		if json.Unmarshal([]byte(l), &tl) != nil {
 			continue
+		}
+		// Inside a repo a subfolder is just a subfolder, not another project.
+		if tl.GitBranch == "HEAD" {
+			if p := projectBelow(start, tl.CWD); p != "" {
+				a.Project = p
+			}
 		}
 		ts, _ := time.Parse(time.RFC3339Nano, tl.Timestamp)
 		switch tl.Type {
@@ -134,6 +143,25 @@ func readActivity(path string) (activity, error) {
 	}
 	a.Activity = scanActivity(f, st.Size(), now)
 	return a, nil
+}
+
+// projectBelow names the folder directly below start that cwd is in: started in
+// ~/code and working in ~/code/app/src, that's "app". Empty when cwd isn't
+// below start, or is in a hidden folder. It only compares the paths: looking
+// at the folders could make macOS ask for permission.
+func projectBelow(start, cwd string) string {
+	if start == "" || cwd == "" {
+		return ""
+	}
+	rel, err := filepath.Rel(start, cwd)
+	if err != nil {
+		return ""
+	}
+	name, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+	if strings.HasPrefix(name, ".") { // also "." and ".."
+		return ""
+	}
+	return name
 }
 
 // scanActivity pulls event timestamps from a larger tail without decoding
